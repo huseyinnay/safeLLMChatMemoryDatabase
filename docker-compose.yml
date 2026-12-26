@@ -1,0 +1,104 @@
+# safeLLMChatMemoryDatabase — Sıfır-Dış-Ağ (Zero-Egress) Şifreli Sohbet Geçmişi Servisi
+# - safeLLm (api.sock) ve safeLLMMemoryDatabase (memory.sock) servislerine yalnızca Unix soket + Docker secrets ile bağlanır.
+# - Tüm konteynerler `internal: true` ağda çalışır; hosta hiçbir TCP portu açılmaz.
+#
+# Başlatmak için:
+#   ./up.sh
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: safellm-chat-postgres
+    networks:
+      - chat_internal
+    environment:
+      POSTGRES_USER: "${DB_USER:-chat_user}"
+      POSTGRES_DB: "${DB_NAME:-chat_db}"
+      POSTGRES_PASSWORD_FILE: /run/secrets/chat_db_password
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --data-checksums"
+    secrets:
+      - chat_db_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-chat_user} -d ${DB_NAME:-chat_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  chat-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: safellm-chat-service:latest
+    container_name: safellm-chat-service
+    user: "${CHAT_UID:-65532}:${CHAT_GID:-65532}"
+    networks:
+      - chat_internal
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    secrets:
+      - chat_db_password
+      - chat_enc_key
+      - chat_api_token
+      - safellm_api_token
+      - memory_api_token
+    volumes:
+      - /home/admin/Masaüstü/safeLLm/run/api:/run/safellm-api
+      - /home/admin/Masaüstü/safeLLMMemoryDatabase/run/api:/run/memory-api
+      - ./run/api:/run/chat-api
+    command:
+      - --listen=unix:///run/chat-api/chat.sock
+      - --api-token-file=/run/secrets/chat_api_token
+      - --enc-key-file=/run/secrets/chat_enc_key
+      - --safellm-socket=/run/safellm-api/api.sock
+      - --safellm-token-file=/run/secrets/safellm_api_token
+      - --memory-socket=/run/memory-api/memory.sock
+      - --memory-token-file=/run/secrets/memory_api_token
+      - --db-host=postgres
+      - --db-port=5432
+      - --db-user=${DB_USER:-chat_user}
+      - --db-name=${DB_NAME:-chat_db}
+      - --db-password-file=/run/secrets/chat_db_password
+      - --require-zero-egress=true
+    restart: unless-stopped
+
+secrets:
+  chat_db_password:
+    file: ./secrets/chat_db_password.txt
+  chat_enc_key:
+    file: ./secrets/chat_enc.key
+  chat_api_token:
+    file: ./secrets/chat_api.token
+  safellm_api_token:
+    file: /home/admin/Masaüstü/safeLLm/deploy/api.token
+  memory_api_token:
+    file: /home/admin/Masaüstü/safeLLMMemoryDatabase/secrets/memory_api.token
+
+networks:
+  chat_internal:
+    driver: bridge
+    internal: true
+
+volumes:
+  pgdata:
+    driver: local
