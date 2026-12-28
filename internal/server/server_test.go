@@ -83,6 +83,13 @@ func (stubLLM) Health(context.Context) error { return nil }
 func (stubLLM) Chat(context.Context, safellm.ChatRequest) (*safellm.ChatResponse, error) {
 	return &safellm.ChatResponse{Model: "stub", Content: "Merhaba!"}, nil
 }
+func (stubLLM) ChatStream(_ context.Context, _ safellm.ChatRequest, onDelta func(string) error) (*safellm.ChatResponse, error) {
+	if onDelta != nil {
+		_ = onDelta("Selam ")
+		_ = onDelta("Ali!")
+	}
+	return &safellm.ChatResponse{Model: "stub", Content: "Selam Ali!"}, nil
+}
 
 type stubMem struct{}
 
@@ -142,6 +149,18 @@ func TestHTTPChatEndpointsAndAuth(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET messages expected 200, got %d", rec.Code)
+	}
+
+	// 4b. POST /v1/chat/stream (SSE)
+	req = httptest.NewRequest(http.MethodPost, "/v1/chat/stream", bytes.NewBufferString(`{"user_id":"ali","session_id":"`+chatResp.SessionID+`","message":"Stream"}`))
+	req.Header.Set("Authorization", "Bearer chat-secret")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("POST /v1/chat/stream expected 200 SSE, got %d ct=%s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if !bytes.Contains(rec.Body.Bytes(), []byte("event: delta")) || !bytes.Contains(rec.Body.Bytes(), []byte("event: done")) {
+		t.Fatalf("missing SSE events in body: %s", rec.Body.String())
 	}
 
 	// 5. DELETE /v1/users/ali/sessions/{session_id}

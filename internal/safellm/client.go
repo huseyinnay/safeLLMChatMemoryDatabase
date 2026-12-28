@@ -1,6 +1,7 @@
 package safellm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -47,6 +48,7 @@ type ChatResponse struct {
 type Client interface {
 	Health(ctx context.Context) error
 	Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error)
+	ChatStream(ctx context.Context, req ChatRequest, onDelta func(delta string) error) (*ChatResponse, error)
 }
 
 // UnixClient communicates with safeLLm exclusively over an AF_UNIX socket.
@@ -184,5 +186,108 @@ func (c *UnixClient) Chat(ctx context.Context, chatReq ChatRequest) (*ChatRespon
 		Model:   parsed.Model,
 		Content: strings.TrimSpace(parsed.Choices[0].Message.Content),
 		Usage:   parsed.Usage,
+	}, nil
+}
+
+type rawStreamChunk struct {
+	Model   string `json:"model"`
+	Choices []struct {
+		Delta struct {
+			Content string `json:"content"`
+		} `json:"delta"`
+	} `json:"choices"`
+	Usage *Usage `json:"usage,omitempty"`
+}
+
+// ChatStream sends a streaming (SSE) chat completion request to safeLLm over the Unix socket,
+// invoking onDelta immediately as each token chunk arrives and returning the aggregated response.
+func (c *UnixClient) ChatStream(ctx context.Context, chatReq ChatRequest, onDelta func(delta string) error) (*ChatResponse, error) {
+	chatReq.Stream = true
+	body, err := json.Marshal(chatReq)
+	if err != nil {
+		return nil, fmt.Errorf("safellm: marshal stream request failed: %w", err)
+	}
+	defer crypto.Wipe(body)
+
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		"http://safellm.internal/v1/chat/completions",
+		bytes.NewReader(body),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("safellm: build stream request failed: %w", err)
+	}
+	req.ContentLength = int64(len(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("safellm: stream request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+		return nil, fmt.Errorf("safellm: upstream stream returned HTTP %d", resp.StatusCode)
+	}
+
+	scanner := bufio.NewScanner(resp.Body)
+	scanBuf := make([]byte, 0, 64*1024)
+	scanner.Buffer(scanBuf, 512*1024)
+	defer crypto.Wipe(scanBuf[:cap(scanBuf)])
+
+	var (
+		fullContent strings.Builder
+		modelName   string
+		usage       Usage
+	)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, ":") {
+			continue
+		}
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload == "[DONE]" {
+			break
+		}
+
+		var chunk rawStreamChunk
+		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
+			continue
+		}
+		if chunk.Model != "" {
+			modelName = chunk.Model
+		}
+		if chunk.Usage != nil {
+			usage = *chunk.Usage
+		}
+		for _, ch := range chunk.Choices {
+			if ch.Delta.Content != "" {
+				fullContent.WriteString(ch.Delta.Content)
+				if onDelta != nil {
+					if err := onDelta(ch.Delta.Content); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("safellm: stream read failed: %w", err)
+	}
+
+	return &ChatResponse{
+		Model:   modelName,
+		Content: strings.TrimSpace(fullContent.String()),
+		Usage:   usage,
 	}, nil
 }

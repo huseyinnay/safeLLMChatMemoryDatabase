@@ -51,6 +51,19 @@ curl --unix-socket ./run/api/chat.sock \
   }'
 ```
 
+### 3b. Anlık Kelime Akışlı Sohbet — SSE Streaming (`POST /v1/chat/stream`)
+`meta` (oturum ve hafıza bilgisi), `delta` (üretilen her token parçası) ve `done` (bitiş ve kullanım istatistiği) olaylarını `text/event-stream` olarak anlık akıtır ve yanıt tamamlandığında şifreli olarak kaydeder:
+```bash
+curl -N --unix-socket ./run/api/chat.sock \
+  -H "Authorization: Bearer $(cat ./secrets/chat_api.token)" \
+  -H "Content-Type: application/json" \
+  http://localhost/v1/chat/stream \
+  -d '{
+    "user_id": "ali",
+    "message": "Go dilinde goroutine nedir, kısaca anlat."
+  }'
+```
+
 ### 4. Kullanıcının Oturumlarını ve Mesajlarını Listeleme
 ```bash
 curl --unix-socket ./run/api/chat.sock \

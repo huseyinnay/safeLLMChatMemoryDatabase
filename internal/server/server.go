@@ -57,6 +57,7 @@ func New(cfg Config) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.withGuards(s.handleHealth))
 	mux.HandleFunc("POST /v1/chat", s.withGuards(s.handleChat))
+	mux.HandleFunc("POST /v1/chat/stream", s.withGuards(s.handleChatStream))
 	mux.HandleFunc("GET /v1/users/{id}/sessions", s.withGuards(s.handleListSessions))
 	mux.HandleFunc("GET /v1/users/{id}/sessions/{session_id}/messages", s.withGuards(s.handleListMessages))
 	mux.HandleFunc("DELETE /v1/users/{id}/sessions/{session_id}", s.withGuards(s.handleDeleteSession))
@@ -201,6 +202,68 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxRequestSize)
+	defer r.Body.Close()
+
+	payload, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "request payload invalid or exceeds size limit")
+		return
+	}
+	defer crypto.Wipe(payload)
+
+	var req chat.ChatRequest
+	if err := json.Unmarshal(payload, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "request body must be valid JSON")
+		return
+	}
+
+	flusher, canFlush := w.(http.Flusher)
+	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RequestTimeout)
+	defer cancel()
+
+	headersSent := false
+	writeSSE := func(ev chat.StreamEvent) error {
+		if !headersSent {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("X-Accel-Buffering", "no")
+			w.Header().Set("Connection", "keep-alive")
+			w.WriteHeader(http.StatusOK)
+			headersSent = true
+		}
+		data, mErr := json.Marshal(ev)
+		if mErr != nil {
+			return mErr
+		}
+		defer crypto.Wipe(data)
+
+		if _, wErr := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, data); wErr != nil {
+			return wErr
+		}
+		if canFlush {
+			flusher.Flush()
+		}
+		return nil
+	}
+
+	_, err = s.cfg.Service.ChatStream(ctx, req, writeSSE)
+	if err != nil {
+		if !headersSent {
+			switch {
+			case errors.Is(err, chat.ErrInvalidInput):
+				writeJSONError(w, http.StatusBadRequest, err.Error())
+			case errors.Is(err, store.ErrForbidden):
+				writeJSONError(w, http.StatusForbidden, "session belongs to another user")
+			default:
+				writeJSONError(w, http.StatusBadGateway, "chat or inference backend error")
+			}
+			return
+		}
+		_ = writeSSE(chat.StreamEvent{Type: "error", Error: "stream interrupted"})
+	}
 }
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {

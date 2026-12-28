@@ -122,6 +122,19 @@ func (l *fakeLLM) Chat(_ context.Context, req safellm.ChatRequest) (*safellm.Cha
 	l.mu.Unlock()
 	return &safellm.ChatResponse{Model: "qwen2.5-7b", Content: "Yanıt alındı."}, nil
 }
+func (l *fakeLLM) ChatStream(_ context.Context, req safellm.ChatRequest, onDelta func(string) error) (*safellm.ChatResponse, error) {
+	l.mu.Lock()
+	l.lastMsgs = append([]safellm.Message(nil), req.Messages...)
+	l.mu.Unlock()
+	for _, tok := range []string{"Merhaba ", "dünya!"} {
+		if onDelta != nil {
+			if err := onDelta(tok); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return &safellm.ChatResponse{Model: "qwen2.5-7b", Content: "Merhaba dünya!"}, nil
+}
 
 type fakeMem struct {
 	mu        sync.Mutex
@@ -187,5 +200,18 @@ func TestMultiTurnChatMemoryAndSessionIsolation(t *testing.T) {
 	mem.mu.Unlock()
 	if gotExtracted != 2 {
 		t.Fatalf("expected 2 async extract triggers, got %d", gotExtracted)
+	}
+
+	// Turn 3: SSE Streaming turn on same session
+	var events []StreamEvent
+	r3, err := svc.ChatStream(ctx, ChatRequest{UserID: "alice", SessionID: r1.SessionID, Message: "Stream test"}, func(ev StreamEvent) error {
+		events = append(events, ev)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ChatStream failed: %v", err)
+	}
+	if r3.Answer != "Merhaba dünya!" || len(events) != 4 || events[0].Type != "meta" || events[3].Type != "done" {
+		t.Fatalf("unexpected stream result: resp=%+v events=%+v", r3, events)
 	}
 }

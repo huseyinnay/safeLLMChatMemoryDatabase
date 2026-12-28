@@ -39,6 +39,18 @@ type ChatResponse struct {
 	Usage               safellm.Usage `json:"usage,omitempty"`
 }
 
+// StreamEvent represents a single SSE event emitted by POST /v1/chat/stream.
+type StreamEvent struct {
+	Type                string         `json:"type"` // "meta", "delta", "done", "error"
+	SessionID           string         `json:"session_id,omitempty"`
+	Delta               string         `json:"delta,omitempty"`
+	MemoriesUsed        int            `json:"memories_used,omitempty"`
+	HistoryMessagesUsed int            `json:"history_messages_used,omitempty"`
+	Model               string         `json:"model,omitempty"`
+	Usage               *safellm.Usage `json:"usage,omitempty"`
+	Error               string         `json:"error,omitempty"`
+}
+
 // Service coordinates encrypted chat history, long-term memory retrieval/extraction
 // via safeLLMMemoryDatabase, and inference via safeLLm.
 type Service struct {
@@ -109,14 +121,16 @@ func ValidateID(field, id string) error {
 	return nil
 }
 
-// Chat executes a stateful multi-turn conversation turn:
-// 1. Ensures session ownership for user_id (creating a new UUID v4 session if omitted).
-// 2. Loads long-term user memories from safeLLMMemoryDatabase over memory.sock.
-// 3. Loads recent encrypted turns of the session from local PostgreSQL.
-// 4. Sends [system+memories] + [history] + [new user message] to safeLLm over api.sock.
-// 5. Persists encrypted user & assistant messages.
-// 6. Asynchronously triggers background fact extraction on safeLLMMemoryDatabase.
-func (s *Service) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
+type preparedTurn struct {
+	userID       string
+	sessionID    string
+	message      string
+	memoriesUsed int
+	historyUsed  int
+	llmMessages  []safellm.Message
+}
+
+func (s *Service) prepareTurn(ctx context.Context, req ChatRequest) (*preparedTurn, error) {
 	userID := strings.TrimSpace(req.UserID)
 	if err := ValidateID("user_id", userID); err != nil {
 		return nil, err
@@ -191,8 +205,25 @@ func (s *Service) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, err
 		Content: message,
 	})
 
+	return &preparedTurn{
+		userID:       userID,
+		sessionID:    sessionID,
+		message:      message,
+		memoriesUsed: len(memories),
+		historyUsed:  len(history),
+		llmMessages:  messages,
+	}, nil
+}
+
+// Chat executes a stateful multi-turn conversation turn synchronously.
+func (s *Service) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
+	prep, err := s.prepareTurn(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
 	llmResp, err := s.llm.Chat(ctx, safellm.ChatRequest{
-		Messages:    messages,
+		Messages:    prep.llmMessages,
 		Temperature: req.Temperature,
 		MaxTokens:   req.MaxTokens,
 		Stream:      false,
@@ -201,22 +232,95 @@ func (s *Service) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, err
 		return nil, fmt.Errorf("chat: llm inference failed: %w", err)
 	}
 
-	if _, err := s.store.AppendMessage(ctx, userID, sessionID, "user", message); err != nil {
+	if _, err := s.store.AppendMessage(ctx, prep.userID, prep.sessionID, "user", prep.message); err != nil {
 		return nil, fmt.Errorf("chat: persist user message failed: %w", err)
 	}
-	if _, err := s.store.AppendMessage(ctx, userID, sessionID, "assistant", llmResp.Content); err != nil {
+	if _, err := s.store.AppendMessage(ctx, prep.userID, prep.sessionID, "assistant", llmResp.Content); err != nil {
 		return nil, fmt.Errorf("chat: persist assistant message failed: %w", err)
 	}
 
-	// Notify safeLLMMemoryDatabase in the background to learn any new personal facts.
-	s.enqueueMemoryExtract(userID, message)
+	s.enqueueMemoryExtract(prep.userID, prep.message)
 
 	return &ChatResponse{
-		SessionID:           sessionID,
-		UserID:              userID,
+		SessionID:           prep.sessionID,
+		UserID:              prep.userID,
 		Answer:              llmResp.Content,
-		MemoriesUsed:        len(memories),
-		HistoryMessagesUsed: len(history),
+		MemoriesUsed:        prep.memoriesUsed,
+		HistoryMessagesUsed: prep.historyUsed,
+		Model:               llmResp.Model,
+		Usage:               llmResp.Usage,
+	}, nil
+}
+
+// ChatStream executes a stateful multi-turn conversation turn over Server-Sent Events (SSE),
+// emitting "meta", token-by-token "delta", and "done" events while persisting encrypted turns.
+func (s *Service) ChatStream(ctx context.Context, req ChatRequest, emit func(StreamEvent) error) (*ChatResponse, error) {
+	prep, err := s.prepareTurn(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	if emit != nil {
+		if err := emit(StreamEvent{
+			Type:                "meta",
+			SessionID:           prep.sessionID,
+			MemoriesUsed:        prep.memoriesUsed,
+			HistoryMessagesUsed: prep.historyUsed,
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	llmResp, err := s.llm.ChatStream(ctx, safellm.ChatRequest{
+		Messages:    prep.llmMessages,
+		Temperature: req.Temperature,
+		MaxTokens:   req.MaxTokens,
+		Stream:      true,
+	}, func(delta string) error {
+		if emit == nil {
+			return nil
+		}
+		return emit(StreamEvent{
+			Type:  "delta",
+			Delta: delta,
+		})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("chat: llm stream failed: %w", err)
+	}
+
+	saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer saveCancel()
+
+	if _, err := s.store.AppendMessage(saveCtx, prep.userID, prep.sessionID, "user", prep.message); err != nil {
+		return nil, fmt.Errorf("chat: persist user message failed: %w", err)
+	}
+	if _, err := s.store.AppendMessage(saveCtx, prep.userID, prep.sessionID, "assistant", llmResp.Content); err != nil {
+		return nil, fmt.Errorf("chat: persist assistant message failed: %w", err)
+	}
+
+	s.enqueueMemoryExtract(prep.userID, prep.message)
+
+	if emit != nil {
+		usageCopy := llmResp.Usage
+		if err := emit(StreamEvent{
+			Type:                "done",
+			SessionID:           prep.sessionID,
+			MemoriesUsed:        prep.memoriesUsed,
+			HistoryMessagesUsed: prep.historyUsed,
+			Model:               llmResp.Model,
+			Usage:               &usageCopy,
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	return &ChatResponse{
+		SessionID:           prep.sessionID,
+		UserID:              prep.userID,
+		Answer:              llmResp.Content,
+		MemoriesUsed:        prep.memoriesUsed,
+		HistoryMessagesUsed: prep.historyUsed,
 		Model:               llmResp.Model,
 		Usage:               llmResp.Usage,
 	}, nil
