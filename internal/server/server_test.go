@@ -97,6 +97,9 @@ func (stubMem) Health(context.Context) error { return nil }
 func (stubMem) ListMemories(context.Context, string, int) ([]memclient.MemoryItem, error) {
 	return nil, nil
 }
+func (stubMem) SearchMemories(context.Context, string, string, int) ([]memclient.MemoryItem, error) {
+	return nil, nil
+}
 func (stubMem) TriggerExtract(context.Context, string, string) error { return nil }
 
 func TestHTTPChatEndpointsAndAuth(t *testing.T) {

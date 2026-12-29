@@ -148,6 +148,9 @@ func (m *fakeMem) ListMemories(_ context.Context, userID string, _ int) ([]memcl
 	}
 	return nil, nil
 }
+func (m *fakeMem) SearchMemories(ctx context.Context, userID, _ string, limit int) ([]memclient.MemoryItem, error) {
+	return m.ListMemories(ctx, userID, limit)
+}
 func (m *fakeMem) TriggerExtract(_ context.Context, userID, message string) error {
 	m.mu.Lock()
 	m.extracted = append(m.extracted, userID+":"+message)

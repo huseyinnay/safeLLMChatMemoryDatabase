@@ -178,9 +178,9 @@ func (s *Service) prepareTurn(ctx context.Context, req ChatRequest) (*preparedTu
 		return nil, err
 	}
 
-	// Fetch long-term memories (gracefully degrade to empty if memory service is temporarily unavailable).
+	// Fetch query-relevant long-term memories via pgvector search (gracefully degrade to empty if unavailable).
 	memCtx, memCancel := context.WithTimeout(ctx, 5*time.Second)
-	memories, _ := s.mem.ListMemories(memCtx, userID, memoryLimit)
+	memories, _ := s.mem.SearchMemories(memCtx, userID, message, memoryLimit)
 	memCancel()
 
 	// Load recent session history for this user+session.
