@@ -52,7 +52,7 @@ type StreamEvent struct {
 }
 
 // Service coordinates encrypted chat history, long-term memory retrieval/extraction
-// via safeLLMMemoryDatabase, and inference via safeLLm.
+// via safeLLMMemoryDatabase, and inference via safeLLMEngine.
 type Service struct {
 	store               store.Store
 	llm                 safellm.Client
@@ -79,7 +79,7 @@ func NewService(cfg Config) (*Service, error) {
 		return nil, errors.New("chat: store is required")
 	}
 	if cfg.LLM == nil {
-		return nil, errors.New("chat: safeLLm client is required")
+		return nil, errors.New("chat: safeLLMEngine client is required")
 	}
 	if cfg.Memory == nil {
 		return nil, errors.New("chat: memory client is required")

@@ -1,16 +1,16 @@
 # safeLLMChatMemoryDatabase — Sıfır-Dış-Ağ (Zero-Egress) Şifreli Sohbet Geçmişi Servisi
 
-`safeLLMChatMemoryDatabase`, çok turlu (multi-turn) sohbet oturumlarını (`chat_sessions`, `chat_messages`) **AES-256-GCM** ile şifreli olarak saklayan ve hem **`safeLLm`** (çıkarım motoru) hem **`safeLLMMemoryDatabase`** (kalıcı kişi hafızası) servislerine yalnızca yerel Unix soketleri üzerinden bağlanan sıfır-dış-ağ Go servisidir.
+`safeLLMChatMemoryDatabase`, çok turlu (multi-turn) sohbet oturumlarını (`chat_sessions`, `chat_messages`) **AES-256-GCM** ile şifreli olarak saklayan ve hem **`safeLLMEngine`** (çıkarım motoru) hem **`safeLLMMemoryDatabase`** (kalıcı kişi hafızası) servislerine yalnızca yerel Unix soketleri üzerinden bağlanan sıfır-dış-ağ Go servisidir.
 
 ## 3 Katmanlı Mimari
 
-1. **`safeLLm`** (`../safeLLm/run/api/api.sock`) — Yerel LLM çıkarım motoru.
+1. **`safeLLMEngine`** (`../safeLLMEngine/run/api/api.sock`) — Yerel LLM çıkarım motoru.
 2. **`safeLLMMemoryDatabase`** (`../safeLLMMemoryDatabase/run/api/memory.sock`) — Kalıcı kişi hafızası (`user_memories`).
 3. **`safeLLMChatMemoryDatabase`** (`./run/api/chat.sock`) — Şifreli çok turlu sohbet geçmişi + her konuşmada uzun süreli hafızayı enjekte edip arka planda `memory.sock` üzerinden yeni kişisel bilgileri otomatik öğrenir.
 
 ## Başlatma
 
-Önce `safeLLm` ve `safeLLMMemoryDatabase` servislerinin çalıştığından emin olun, ardından:
+Önce `safeLLMEngine` ve `safeLLMMemoryDatabase` servislerinin çalıştığından emin olun, ardından:
 
 ```bash
 chmod +x ./up.sh

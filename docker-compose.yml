@@ -1,5 +1,5 @@
 # safeLLMChatMemoryDatabase — Sıfır-Dış-Ağ (Zero-Egress) Şifreli Sohbet Geçmişi Servisi
-# - safeLLm (api.sock) ve safeLLMMemoryDatabase (memory.sock) servislerine yalnızca Unix soket + Docker secrets ile bağlanır.
+# - safeLLMEngine (api.sock) ve safeLLMMemoryDatabase (memory.sock) servislerine yalnızca Unix soket + Docker secrets ile bağlanır.
 # - Tüm konteynerler `internal: true` ağda çalışır; hosta hiçbir TCP portu açılmaz.
 #
 # Başlatmak için:
@@ -63,7 +63,7 @@ services:
       - safellm_api_token
       - memory_api_token
     volumes:
-      - ${SAFELLM_DIR:-../safeLLm}/run/api:/run/safellm-api
+      - ${SAFELLM_DIR:-../safeLLMEngine}/run/api:/run/safellm-api
       - ${MEMORY_SERVICE_DIR:-../safeLLMMemoryDatabase}/run/api:/run/memory-api
       - ./run/api:/run/chat-api
     command:
@@ -90,7 +90,7 @@ secrets:
   chat_api_token:
     file: ./secrets/chat_api.token
   safellm_api_token:
-    file: ${SAFELLM_DIR:-../safeLLm}/deploy/api.token
+    file: ${SAFELLM_DIR:-../safeLLMEngine}/deploy/api.token
   memory_api_token:
     file: ${MEMORY_SERVICE_DIR:-../safeLLMMemoryDatabase}/secrets/memory_api.token
 

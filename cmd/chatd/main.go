@@ -33,8 +33,8 @@ func main() {
 		listenAddr        = flag.String("listen", envOr("CHAT_LISTEN", "unix:///run/chat-api/chat.sock"), "Local listen address (unix:///path.sock or 127.0.0.1:port)")
 		apiTokenFile      = flag.String("api-token-file", envOr("CHAT_API_TOKEN_FILE", ""), "Path to Bearer token file for chat API auth")
 		encKeyFile        = flag.String("enc-key-file", envOr("CHAT_ENC_KEY_FILE", "/run/secrets/chat_enc_key"), "Path to 256-bit AES-GCM encryption key file")
-		safeLLMSocket     = flag.String("safellm-socket", envOr("SAFELLM_SOCKET", "/run/safellm-api/api.sock"), "Path to safeLLm Unix domain socket")
-		safeLLMTokenFile  = flag.String("safellm-token-file", envOr("SAFELLM_TOKEN_FILE", "/run/secrets/safellm_api_token"), "Path to safeLLm Bearer token file")
+		safeLLMSocket     = flag.String("safellm-socket", envOr("SAFELLM_SOCKET", "/run/safellm-api/api.sock"), "Path to safeLLMEngine Unix domain socket")
+		safeLLMTokenFile  = flag.String("safellm-token-file", envOr("SAFELLM_TOKEN_FILE", "/run/secrets/safellm_api_token"), "Path to safeLLMEngine Bearer token file")
 		memorySocket      = flag.String("memory-socket", envOr("MEMORY_SOCKET", "/run/memory-api/memory.sock"), "Path to safeLLMMemoryDatabase Unix domain socket")
 		memoryTokenFile   = flag.String("memory-token-file", envOr("MEMORY_TOKEN_FILE", "/run/secrets/memory_api_token"), "Path to safeLLMMemoryDatabase Bearer token file")
 		dbHost            = flag.String("db-host", envOr("DB_HOST", "postgres"), "Internal PostgreSQL host")
@@ -87,11 +87,11 @@ func main() {
 
 	safeLLMToken, err := safellm.LoadTokenFromFile(*safeLLMTokenFile)
 	if err != nil {
-		fatal("failed loading safeLLm API token: %v", err)
+		fatal("failed loading safeLLMEngine API token: %v", err)
 	}
 	llmClient, err := safellm.NewUnixClient(*safeLLMSocket, safeLLMToken, 3*time.Minute)
 	if err != nil {
-		fatal("failed initializing safeLLm client: %v", err)
+		fatal("failed initializing safeLLMEngine client: %v", err)
 	}
 
 	memoryToken, err := readSecretString(*memoryTokenFile)
