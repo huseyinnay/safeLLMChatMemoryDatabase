@@ -63,8 +63,8 @@ services:
       - safellm_api_token
       - memory_api_token
     volumes:
-      - /home/admin/Masaüstü/safeLLm/run/api:/run/safellm-api
-      - /home/admin/Masaüstü/safeLLMMemoryDatabase/run/api:/run/memory-api
+      - ${SAFELLM_DIR:-../safeLLm}/run/api:/run/safellm-api
+      - ${MEMORY_SERVICE_DIR:-../safeLLMMemoryDatabase}/run/api:/run/memory-api
       - ./run/api:/run/chat-api
     command:
       - --listen=unix:///run/chat-api/chat.sock
@@ -90,9 +90,9 @@ secrets:
   chat_api_token:
     file: ./secrets/chat_api.token
   safellm_api_token:
-    file: /home/admin/Masaüstü/safeLLm/deploy/api.token
+    file: ${SAFELLM_DIR:-../safeLLm}/deploy/api.token
   memory_api_token:
-    file: /home/admin/Masaüstü/safeLLMMemoryDatabase/secrets/memory_api.token
+    file: ${MEMORY_SERVICE_DIR:-../safeLLMMemoryDatabase}/secrets/memory_api.token
 
 networks:
   chat_internal:

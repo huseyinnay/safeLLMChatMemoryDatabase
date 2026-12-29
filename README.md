@@ -4,8 +4,8 @@
 
 ## 3 Katmanlı Mimari
 
-1. **`safeLLm`** (`/home/admin/Masaüstü/safeLLm/run/api/api.sock`) — Yerel LLM çıkarım motoru.
-2. **`safeLLMMemoryDatabase`** (`/home/admin/Masaüstü/safeLLMMemoryDatabase/run/api/memory.sock`) — Kalıcı kişi hafızası (`user_memories`).
+1. **`safeLLm`** (`../safeLLm/run/api/api.sock`) — Yerel LLM çıkarım motoru.
+2. **`safeLLMMemoryDatabase`** (`../safeLLMMemoryDatabase/run/api/memory.sock`) — Kalıcı kişi hafızası (`user_memories`).
 3. **`safeLLMChatMemoryDatabase`** (`./run/api/chat.sock`) — Şifreli çok turlu sohbet geçmişi + her konuşmada uzun süreli hafızayı enjekte edip arka planda `memory.sock` üzerinden yeni kişisel bilgileri otomatik öğrenir.
 
 ## Başlatma

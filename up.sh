@@ -3,8 +3,10 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SECRETS_DIR="$ROOT_DIR/secrets"
-SAFELLM_TOKEN="/home/admin/Masaüstü/safeLLm/deploy/api.token"
-MEMORY_TOKEN="/home/admin/Masaüstü/safeLLMMemoryDatabase/secrets/memory_api.token"
+export SAFELLM_DIR="${SAFELLM_DIR:-$(cd "$ROOT_DIR/../safeLLm" && pwd)}"
+export MEMORY_SERVICE_DIR="${MEMORY_SERVICE_DIR:-$(cd "$ROOT_DIR/../safeLLMMemoryDatabase" && pwd)}"
+SAFELLM_TOKEN="$SAFELLM_DIR/deploy/api.token"
+MEMORY_TOKEN="$MEMORY_SERVICE_DIR/secrets/memory_api.token"
 
 if [ ! -f "$SAFELLM_TOKEN" ]; then
   echo "[safeLLMChat] HATA: safeLLm API token bulunamadı: $SAFELLM_TOKEN" >&2
